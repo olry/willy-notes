@@ -22,9 +22,12 @@ You need Windows 10 or 11. The installer downloads about 2.8 GB with Cohere, 1.2
 
 ## How it works
 
-1. Press Ctrl+Alt+R to start recording. Press it again to stop.
-2. Wait for the transcript.
-3. Paste it where you want, it is already copied.
+1. Open Willy Notes and keep it open. You can minimize it.
+2. Press Ctrl+Alt+R to start recording. Press it again to stop.
+3. Wait for the transcript.
+4. Paste it where you want, it is already copied.
+
+The first time, check the microphone and your main language in the window. The language is French until you change it.
 
 It also works with an audio or video file.
 
@@ -54,9 +57,9 @@ You get the text of the whole conversation. The app does not summarize it, but y
 
 ## Good to know
 
-- The recording and the transcript stay on your PC, unless you connect the app to your own server.
+- The recording and the transcript stay on your PC, unless you connect the app to your own server. If Windows copies your Documents folder to OneDrive, they go there too. You can choose another folder in the advanced settings.
 - The app uses about 16 MB of memory when you open it.
-- Some words will be wrong. Whisper puts `[?]` after the ones it is unsure about.
+- Some words will be wrong. Whisper puts `[?]` after the ones it is unsure about. With the other models, `[?]` at the end of a line means the end is missing.
 
 ## Models
 
@@ -96,7 +99,7 @@ Please respect the privacy laws where you live. Tell everyone that you are recor
 The releases are not signed yet. I plan to use free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 - Committer, reviewer and approver: [Ramy Ouabel](https://github.com/olry)
-- Privacy: this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. If you connect your own server, your audio is sent to it. The installer downloads the models from Hugging Face and GitHub.
+- Privacy: this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. If you connect your own server, your audio, the names and the words of the meeting type are sent to it. The installer downloads the models from Hugging Face and GitHub.
 - GitHub builds each installer from the code in this repo, starting with version 1.0.1.
 
 ## License

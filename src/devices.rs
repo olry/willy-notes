@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, SupportedStreamConfig};
+use std::panic::AssertUnwindSafe;
 
 const NOT_FOR_TALKING: [&str; 17] = [
     "cam", "webcam", "facecam", "camera", "caméra", "brio", "kiyo", "droidcam", "iriun", "obs",
@@ -22,13 +23,20 @@ pub fn names(is_microphone: bool) -> Vec<String> {
  * For the computer's sound it is always the one Windows plays on.
  */
 pub fn automatic(is_microphone: bool) -> Option<String> {
-    let host = cpal::default_host();
-    let speakers = host.default_output_device().and_then(|device| name_of(&device));
+    let speakers = windows_default(false).and_then(|device| name_of(&device));
     if !is_microphone {
         return speakers;
     }
-    let default = host.default_input_device().and_then(|device| name_of(&device));
+    let default = windows_default(true).and_then(|device| name_of(&device));
     pick_microphone(default, &names(true), &speakers.unwrap_or_default())
+}
+
+/**
+ * The device chosen in the Windows sound settings.
+ */
+fn windows_default(is_microphone: bool) -> Option<Device> {
+    let host = cpal::default_host();
+    if is_microphone { host.default_input_device() } else { host.default_output_device() }
 }
 
 /**
@@ -64,9 +72,13 @@ fn hardware(name: &str) -> &str {
 
 /**
  * The name Windows shows for a device.
+ *
+ * The sound library panics when the device is unplugged at this very moment,
+ * which must not close the app.
  */
 fn name_of(device: &Device) -> Option<String> {
-    Some(device.description().ok()?.name().to_string())
+    let description = std::panic::catch_unwind(AssertUnwindSafe(|| device.description()));
+    Some(description.ok()?.ok()?.name().to_string())
 }
 
 /**
@@ -83,21 +95,31 @@ fn connected(is_microphone: bool) -> Vec<(String, Device)> {
 }
 
 /**
- * Finds the wanted device and its sound format. An empty name means automatic.
+ * The wanted device if it is connected, or else the automatic one, with its name.
  *
- * If the wanted one is missing, the automatic one takes its place and the last
- * value says so.
+ * Two screens can have the same name. Then the one Windows uses is taken.
  */
-pub fn find(is_microphone: bool, wanted: &str) -> Result<(Device, SupportedStreamConfig, Option<String>)> {
+pub fn choose(is_microphone: bool, wanted: &str) -> Option<(String, Device)> {
     let mut devices = connected(is_microphone);
     let is_connected = devices.iter().any(|(name, _)| name == wanted);
+    let chosen = if is_connected { wanted.to_string() } else { automatic(is_microphone)? };
+    devices.retain(|(name, _)| *name == chosen);
+    let default = windows_default(is_microphone).and_then(|device| device.id().ok());
+    let position = devices.iter().position(|(_, device)| device.id().ok() == default).unwrap_or(0);
+    (position < devices.len()).then(|| devices.swap_remove(position))
+}
+
+/**
+ * Finds the device to record and its sound format. An empty name means automatic.
+ *
+ * The last value says when the wanted one is missing.
+ */
+pub fn find(is_microphone: bool, wanted: &str) -> Result<(Device, SupportedStreamConfig, Option<String>)> {
     let missing = if is_microphone { "no microphone found" } else { "no speakers found" };
-    let name = if is_connected { wanted.to_string() } else { automatic(is_microphone).context(missing)? };
-    let position = devices.iter().position(|(found, _)| *found == name).context(missing)?;
-    let device = devices.swap_remove(position).1;
+    let (name, device) = choose(is_microphone, wanted).context(missing)?;
     let format = if is_microphone { device.default_input_config()? } else { device.default_output_config()? };
-    let note = (!is_connected && !wanted.is_empty()).then(|| format!("{wanted} is not connected, using {name}."));
-    Ok((device, format, note))
+    let is_replaced = !wanted.is_empty() && name != wanted;
+    Ok((device, format, is_replaced.then(|| format!("{wanted} is not connected, using {name}."))))
 }
 
 #[cfg(test)]

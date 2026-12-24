@@ -10,10 +10,10 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::multipart::{Form, Part};
-use ureq::Agent;
+use ureq::{Agent, Proxy};
 
 const PATH: &str = "/audio/transcriptions";
-const TRIES: u32 = 3;
+const TRIES: u32 = 6;
 const WAIT_BEFORE_RETRY: Duration = Duration::from_secs(2);
 const LONGEST_CONNECT: Duration = Duration::from_secs(10);
 const LONGEST_ANSWER: Duration = Duration::from_secs(300);
@@ -23,12 +23,13 @@ const MODEL_WITHOUT_LANGUAGE: &str = "gpt-transcribe";
  * Sends the clips one by one.
  */
 pub fn transcribe(clips: &[Vec<f32>], settings: &Settings, on_progress: &dyn Fn(usize)) -> Result<Vec<String>> {
-    let url = full_address(&settings.server_address).context("type the address of your server in Advanced settings")?;
+    let url = full_address(&settings.server_address).context(super::NO_MODEL)?;
     let key = server_key::load()?;
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     let agent: Agent = Agent::config_builder()
         .tls_config(tls)
         .http_status_as_error(false)
+        .proxy(if is_this_pc(&settings.server_address) { None } else { Proxy::try_from_env() })
         .timeout_connect(Some(LONGEST_CONNECT))
         .timeout_global(Some(LONGEST_ANSWER))
         .build()
@@ -153,7 +154,7 @@ fn is_home_network(address: &str) -> bool {
 /**
  * The computer's name in an address, without the port and the path.
  */
-fn host(address: &str) -> &str {
+pub fn host(address: &str) -> &str {
     let address = address.trim();
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     let host_and_port = rest.split('/').next().unwrap_or_default();

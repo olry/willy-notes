@@ -58,7 +58,7 @@ struct RunOptions {
  * Writes the words of every clip with a model file of the models folder.
  *
  * If the graphics card fails, for example because a game uses all its memory,
- * everything is done again on the processor.
+ * the processor does the clips that are left.
  */
 pub fn transcribe(
     model: &str,
@@ -66,21 +66,24 @@ pub fn transcribe(
     settings: &Settings,
     on_progress: &dyn Fn(usize),
 ) -> Result<Vec<String>> {
-    let path = settings.model(model);
-    if !path.is_file() {
-        bail!("model not found: {}", path.display());
-    }
+    let path = settings.installed_model(model)?;
     let library = library(&settings.home.join("tools/transcribe"))?;
-    let run_on = |device: c_int| -> Result<Vec<String>> {
+    let mut texts = Vec::new();
+    let mut run_on = |device: c_int| -> Result<()> {
         let engine = Engine::open(library, &path, device)?;
-        let mut texts = Vec::new();
-        for clip in clips {
+        for clip in &clips[texts.len()..] {
             texts.push(engine.write_words(clip, &settings.language)?);
             on_progress(texts.len());
         }
-        Ok(texts)
+        Ok(())
     };
-    run_on(BEST_DEVICE).or_else(|error| if STOP.load(Ordering::Relaxed) { Err(error) } else { run_on(PROCESSOR) })
+    if let Err(error) = run_on(BEST_DEVICE) {
+        if STOP.load(Ordering::Relaxed) {
+            return Err(error);
+        }
+        run_on(PROCESSOR)?;
+    }
+    Ok(texts)
 }
 
 /**

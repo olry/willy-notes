@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::hud::Hud;
 use crate::settings::Settings;
+use crate::transcribe::{Model, MODELS, SERVER};
 use crate::{devices, dialog, meetings, server_key, transcribe, words};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -25,20 +26,13 @@ const ROW_HEIGHT: i32 = 28;
 const FIRST_ADVANCED_ROW: i32 = 4;
 const FIRST_SERVER_ROW: i32 = 12;
 
-/// The name on the page, the name in settings.toml and an explanation.
-type Model = (&'static str, &'static str, &'static str);
-
-const MODELS: [Model; 4] = [
-    ("Cohere", "cohere", "The best choice for most people."),
-    ("Parakeet", "parakeet", "The fastest without a good graphics card, but it makes more mistakes."),
-    ("Whisper", "whisper", "Slower, but it can use the meeting type and the names above."),
-    ("My own server", "server", "A model that runs on another computer or online."),
-];
 const MEETING_TYPE_HINT: &str = "Helps the app spell the words used in this type of call.";
 const NAMES_HINT: &str = "People, projects or places you talk about, separated by commas.";
 const NOT_USED_HINT: &str = "Only Whisper or your own server can use this.";
 const SHOW_ADVANCED: &str = "Advanced settings";
 const HIDE_ADVANCED: &str = "Hide advanced settings";
+const PC_GOES_TO_SLEEP: usize = 4;
+const CLOSE_ANYWAY: &str = "Willy Notes is still working. If you close it now, you will not get the transcript. Close it anyway?";
 
 /**
  * A dropdown where each shown text stands for a value of settings.toml.
@@ -113,6 +107,7 @@ struct Page {
     server_model: gui::Edit,
     server_key: gui::Edit,
     saved_key: Rc<RefCell<String>>,
+    key_owner: Rc<RefCell<String>>,
     installed: Vec<Model>,
     model: gui::RadioGroup,
     folder: gui::Edit,
@@ -152,7 +147,7 @@ impl Page {
         let folder = if settings.save_to.is_empty() { &default_folder } else { &settings.save_to };
         let key = server_key::load().unwrap_or_default();
         let folder_width = FIELD_WIDTH - GAP - BROWSE_WIDTH;
-        add_label(&window, 2, "Shortcut");
+        add_label(&window, 2, "Record or stop");
         add_text(&window, 2, FIELD_LEFT, "Ctrl+Alt+R");
         let installed: Vec<Model> =
             MODELS.into_iter().filter(|model| transcribe::is_installed(model.1, &settings)).collect();
@@ -181,6 +176,7 @@ impl Page {
             server_model: add_text_box(&window, FIRST_SERVER_ROW + 2, "Model name", FIELD_WIDTH, &settings.server_model),
             server_key: add_password_box(&window, FIRST_SERVER_ROW + 3, "Key", &key),
             saved_key: Rc::new(RefCell::new(key)),
+            key_owner: Rc::new(RefCell::new(transcribe::host(&settings.server_address).into())),
             is_advanced: Rc::default(),
             installed,
             hud: Hud::new(&window),
@@ -216,17 +212,31 @@ impl Page {
         let page = self.clone();
         self.window.on().wm_close(move || {
             page.save_changes();
-            Ok(page.window.hwnd().DestroyWindow()?)
+            let is_working = page.app.try_borrow().is_ok_and(|app| !app.is_idle());
+            let window = page.window.hwnd();
+            if is_working && window.MessageBox(CLOSE_ANYWAY, "Willy Notes", co::MB::YESNO | co::MB::ICONWARNING | co::MB::DEFBUTTON2)? != co::DLGID::YES {
+                return Ok(());
+            }
+            Ok(window.DestroyWindow()?)
+        });
+        let page = self.clone();
+        self.window.on().wm(co::WM::POWERBROADCAST, move |event| {
+            if event.wparam == PC_GOES_TO_SLEEP {
+                if let Ok(mut app) = page.app.try_borrow_mut() {
+                    app.stop_recording("The PC went to sleep, so the recording stopped.");
+                }
+            }
+            Ok(1)
         });
         let page = self.clone();
         self.window.on().wm_activate(move |_| page.list_all_devices());
         let page = self.clone();
         self.advanced.on().bn_clicked(move || {
             page.is_advanced.set(!page.is_advanced.get());
-            page.show_advanced()
+            page.show_rows()
         });
         let page = self.clone();
-        self.model.on().bn_clicked(move || page.show_advanced());
+        self.model.on().bn_clicked(move || page.show_rows());
         let page = self.clone();
         self.microphone.dropdown.on().cbn_drop_down(move || page.list_devices(&page.microphone, true));
         let page = self.clone();
@@ -246,7 +256,7 @@ impl Page {
         let settings = self.app.borrow().settings.clone();
         self.microphone.fill(device_options(true, &settings.microphone), &settings.microphone)?;
         self.computer_sound.fill(device_options(false, &settings.computer_sound), &settings.computer_sound)?;
-        self.language.fill(options(&[("French", "fr"), ("English", "en")]), &settings.language)?;
+        self.language.fill(vec![("French".into(), "fr".into()), ("English".into(), "en".into())], &settings.language)?;
         let types = words::meeting_types(&settings.home);
         self.meeting_type.fill(types.into_iter().map(|name| (name.clone(), name)).collect(), &settings.meeting_type)?;
 
@@ -263,13 +273,17 @@ impl Page {
         for label in [&self.meeting_type_hint, &self.names_hint, &self.model_hint, &self.server_hint] {
             make_italic(label)?;
         }
-        self.show_advanced()?;
+        self.show_rows()?;
         let small = SIZE::with(winsafe::GetSystemMetrics(co::SM::CXSMICON), winsafe::GetSystemMetrics(co::SM::CYSMICON));
         let icon = HINSTANCE::GetModuleHandle(None)?.LoadImageIcon(IdOicStr::Id(ICON), small, co::LR::DEFAULTCOLOR)?.leak();
         unsafe { window.SendMessage(msg::WmSetIcon { hicon: icon, size: co::ICON_SZ::SMALL }) };
 
-        if let Err(error) = window.RegisterHotKey(HOTKEY, co::MOD::CONTROL | co::MOD::ALT | co::MOD::NOREPEAT, co::VK::CHAR_R) {
-            self.app.borrow_mut().show_error(format!("Ctrl+Alt+R is not available: {error}"));
+        if settings.transcriber == SERVER && settings.server_address.trim().is_empty() {
+            self.app.borrow_mut().show_error(transcribe::NO_MODEL.into());
+        }
+        if window.RegisterHotKey(HOTKEY, co::MOD::CONTROL | co::MOD::ALT | co::MOD::NOREPEAT, co::VK::CHAR_R).is_err() {
+            let text = "Another app already uses Ctrl+Alt+R. Close that app, then open Willy Notes again.";
+            self.app.borrow_mut().show_error(text.into());
         }
         window.SetTimer(TIMER, TIMER_MILLISECONDS, None)?;
         self.update();
@@ -287,7 +301,9 @@ impl Page {
         self.save_changes();
         let Ok(mut app) = self.app.try_borrow_mut() else { return };
         app.update(self.window.hwnd());
-        self.transcribe.hwnd().EnableWindow(app.is_idle());
+        for control in [self.transcribe.hwnd(), self.microphone.dropdown.hwnd(), self.computer_sound.dropdown.hwnd()] {
+            control.EnableWindow(app.is_idle());
+        }
         self.explain_address(&app.settings.server_address);
         self.hud.show(app.status()).ok();
     }
@@ -299,7 +315,7 @@ impl Page {
         let hint = match address.trim() {
             "" => "A port or an address. It must be a speech-to-text server.",
             local if transcribe::is_this_pc(local) => "This is on your PC, your audio stays here.",
-            _ => "Your audio will be sent to this address.",
+            _ => "Your audio, the names and the words of the meeting type are sent there.",
         };
         if self.server_hint.hwnd().GetWindowText().is_ok_and(|shown| shown != hint) {
             self.server_hint.hwnd().SetWindowText(hint).ok();
@@ -307,9 +323,16 @@ impl Page {
     }
 
     /**
-     * Keeps the key of the server when it changed.
+     * Keeps the key of the server when it changed. Another server must not
+     * receive it, so it is forgotten when the address points elsewhere.
      */
     fn save_key(&self) {
+        let address = self.server_address.text().unwrap_or_default();
+        let owner = transcribe::host(&address);
+        if *self.key_owner.borrow() != owner {
+            *self.key_owner.borrow_mut() = owner.into();
+            self.server_key.set_text("").ok();
+        }
         let key = self.server_key.text().unwrap_or_default().trim().to_string();
         if *self.saved_key.borrow() == key {
             return;
@@ -354,17 +377,13 @@ impl Page {
     /**
      * Shows or hides the advanced rows and gives the window the right height.
      * The rows of the server only show when it is the chosen model.
-     *
-     * While they are hidden, a line reminds that a meeting type is in use.
-     * What the chosen model cannot use is grayed out.
      */
-    fn show_advanced(&self) -> AnyResult<()> {
+    fn show_rows(&self) -> AnyResult<()> {
         let is_advanced = self.is_advanced.get();
         let window = self.window.hwnd();
-        let (_, model, model_hint) = self.chosen_model();
-        let rows = match (is_advanced, model) {
+        let rows = match (is_advanced, self.chosen_model().1) {
             (false, _) => FIRST_ADVANCED_ROW,
-            (true, "server") => FIRST_SERVER_ROW + 4,
+            (true, SERVER) => FIRST_SERVER_ROW + 4,
             (true, _) => FIRST_SERVER_ROW,
         };
         let first_hidden = gui::dpi_y(row_top(rows) - 2);
@@ -379,6 +398,17 @@ impl Page {
         let size = SIZE::with(outside.right - outside.left, gui::dpi_y(page_height(rows)) + borders);
         window.SetWindowPos(HwndPlace::None, POINT::default(), size, co::SWP::NOMOVE | co::SWP::NOZORDER | co::SWP::NOACTIVATE)?;
         self.advanced.hwnd().SetWindowText(if is_advanced { HIDE_ADVANCED } else { SHOW_ADVANCED })?;
+        self.explain_model()
+    }
+
+    /**
+     * Describes the chosen model and grays out what it cannot use.
+     *
+     * While the advanced rows are hidden, a line reminds that a meeting type is
+     * in use.
+     */
+    fn explain_model(&self) -> AnyResult<()> {
+        let (_, model, model_hint) = self.chosen_model();
         let uses_words = transcribe::uses_words(model);
         self.meeting_type.dropdown.hwnd().EnableWindow(uses_words);
         self.names.hwnd().EnableWindow(uses_words);
@@ -386,7 +416,7 @@ impl Page {
         self.names_hint.hwnd().SetWindowText(if uses_words { NAMES_HINT } else { NOT_USED_HINT })?;
         self.model_hint.hwnd().SetWindowText(model_hint)?;
         let meeting_type = self.meeting_type.value();
-        let is_worth_saying = !is_advanced && uses_words && meeting_type != words::GENERAL;
+        let is_worth_saying = !self.is_advanced.get() && uses_words && meeting_type != words::GENERAL;
         let reminder = if is_worth_saying { format!("Meeting type: {meeting_type}") } else { String::new() };
         Ok(self.reminder.hwnd().SetWindowText(&reminder)?)
     }
@@ -457,13 +487,6 @@ fn device_options(is_microphone: bool, selected: &str) -> Vec<(String, String)> 
     let others: Vec<_> = others.map(|name| (name.clone(), name)).collect();
     let value = if picked == selected { picked.clone() } else { String::new() };
     std::iter::once((picked, value)).chain(others).collect()
-}
-
-/**
- * Turns fixed (text, value) pairs into a list for a dropdown.
- */
-fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-    pairs.iter().map(|(text, value)| (text.to_string(), value.to_string())).collect()
 }
 
 /**

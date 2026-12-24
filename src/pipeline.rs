@@ -16,10 +16,10 @@ const MY_NAME: &str = "Me";
  * Runs every step in order. `report` receives short progress messages.
  */
 pub fn run(path: &Path, settings: &Settings, report: &dyn Fn(String)) -> Result<Vec<Line>> {
-    report("Reading the recording...".into());
+    report("Reading the sound".into());
     let tracks = import::load(path, settings)?;
 
-    report("Finding who talks when... (about 4 minutes per hour of meeting)".into());
+    report("Finding who talks".into());
     let mut turns = Vec::new();
     for (index, track) in tracks.iter().enumerate() {
         let mut found = diarize::find_turns(&track.samples, settings)?;
@@ -33,9 +33,10 @@ pub fn run(path: &Path, settings: &Settings, report: &dyn Fn(String)) -> Result<
         bail!("no speech found, the recording is silent, too quiet or too short");
     }
     let clips: Vec<Vec<f32>> = turns.iter().map(|turn| cut(&tracks[turn.track].samples, turn)).collect();
+    drop(tracks);
 
     let total = clips.len();
-    let on_progress = |done: usize| report(format!("Writing the words... {done} of {total}"));
+    let on_progress = |done: usize| report(format!("Writing {done} of {total}"));
     on_progress(0);
     let texts = transcribe::transcribe(&clips, settings, &on_progress)?;
     Ok(merge::combine(&turns, texts))

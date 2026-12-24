@@ -7,6 +7,11 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      minutes:
+        description: Also try a meeting of this many minutes
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -36,8 +41,30 @@ jobs:
           path: target/installer/WillyNotesSetup.exe
           if-no-files-found: error
 
-  release:
+  try:
     needs: build
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: WillyNotesSetup
+      - name: Install and use the app on a clean PC
+        shell: pwsh
+        env:
+          MINUTES: ${{ inputs.minutes || 0 }}
+        run: installer/try_installer.ps1 -Setup (Resolve-Path WillyNotesSetup.exe) -Minutes $env:MINUTES
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: window
+          path: window.png
+
+  release:
+    needs: [build, try]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

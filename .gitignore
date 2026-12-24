@@ -5,5 +5,4 @@
 /voice-test/.venv
 /voice-test/takes
 /voice-test/results
-/voice-test/bench/target
 __pycache__

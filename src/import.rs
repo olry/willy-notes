@@ -1,6 +1,6 @@
 //! Turns any audio or video file into samples the models understand.
 
-use crate::settings::Settings;
+use crate::settings::{Settings, MISSING_FILE};
 use crate::types::{Track, SAMPLE_RATE};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
@@ -48,7 +48,7 @@ fn decode(path: &Path, settings: &Settings) -> Result<Vec<f32>> {
         .arg(path)
         .args(["-vn", "-ac", "1", "-ar", &SAMPLE_RATE.to_string(), "-f", "f32le", "-"])
         .output()
-        .context("could not start tools/ffmpeg.exe")?;
+        .context(MISSING_FILE)?;
     if !output.status.success() {
         bail!("cannot read {}. Is it an audio or video file with sound?", path.display());
     }
@@ -57,4 +57,26 @@ fn decode(path: &Path, settings: &Settings) -> Result<Vec<f32>> {
         .chunks_exact(4)
         .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /**
+     * Someone else's mic.wav has no pc.wav beside it.
+     */
+    #[test]
+    fn opening_one_track_of_a_recording_means_the_whole_meeting_but_a_lone_file_stays_alone() {
+        let folder = std::env::temp_dir().join("willy-notes-import-test");
+        std::fs::create_dir_all(&folder).unwrap();
+        let (microphone, computer) = (folder.join("mic.wav"), folder.join("pc.wav"));
+        std::fs::write(&microphone, "").unwrap();
+        assert_eq!(whole_meeting(&microphone), microphone);
+        std::fs::write(&computer, "").unwrap();
+        assert_eq!(whole_meeting(&microphone), folder);
+        assert_eq!(whole_meeting(&computer), folder);
+        assert_eq!(whole_meeting(&folder.join("transcript.txt")), folder.join("transcript.txt"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

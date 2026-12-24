@@ -9,6 +9,7 @@ use anyhow::{anyhow, Result};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winsafe::HWND;
 
@@ -16,12 +17,12 @@ const HEARD_LEVEL: f32 = 0.005;
 const SHORT_MESSAGE: Duration = Duration::from_secs(15);
 
 /**
- * What the app is doing right now.
+ * What the app is doing right now. `progress` is the step of the transcription.
  */
 enum Activity {
     Idle,
     Recording(Recording),
-    Transcribing { path: PathBuf, since: Instant, result: Receiver<Result<Vec<Line>>> },
+    Transcribing { path: PathBuf, since: Instant, progress: Arc<Mutex<String>>, result: Receiver<Result<Vec<Line>>> },
 }
 
 /**
@@ -102,7 +103,22 @@ impl App {
                     self.show_error(format!("Cannot record: {error:#}"));
                 }
             }
-            busy => self.activity = busy,
+            busy => {
+                self.activity = busy;
+                self.show_notes(vec!["Not recording. Wait for the transcript, then press Ctrl+Alt+R again.".into()]);
+            }
+        }
+    }
+
+    /**
+     * Stops a recording that cannot continue, and still makes its transcript.
+     */
+    pub fn stop_recording(&mut self, reason: &str) {
+        if matches!(self.activity, Activity::Recording(_)) {
+            self.toggle_recording();
+            if !self.is_idle() {
+                self.show_notes(vec![reason.into()]);
+            }
         }
     }
 
@@ -113,10 +129,8 @@ impl App {
         let (folder, folder_note) = self.create_folder("")?;
         let started = Recording::start(folder.clone(), &self.settings.microphone, &self.settings.computer_sound);
         if started.is_err() {
-            std::fs::remove_file(folder.join("mic.wav")).ok();
-            for empty in folder.ancestors().take(2) {
-                std::fs::remove_dir(empty).ok();
-            }
+            std::fs::remove_dir_all(&folder).ok();
+            folder.parent().map(std::fs::remove_dir);
         }
         let (recording, mut notes) = started?;
         notes.extend(folder_note);
@@ -144,8 +158,12 @@ impl App {
         let path = import::whole_meeting(path);
         let (sender, result) = channel();
         let (recording, settings) = (path.clone(), self.settings.clone());
-        std::thread::spawn(move || sender.send(pipeline::run(&recording, &settings, &|_| {})));
-        self.activity = Activity::Transcribing { path, since: Instant::now(), result };
+        let progress = Arc::new(Mutex::new("Transcribing".to_string()));
+        let shown = progress.clone();
+        std::thread::spawn(move || {
+            sender.send(pipeline::run(&recording, &settings, &|step| *shown.lock().unwrap() = step))
+        });
+        self.activity = Activity::Transcribing { path, since: Instant::now(), progress, result };
     }
 
     /**
@@ -158,9 +176,13 @@ impl App {
         match &mut self.activity {
             Activity::Idle => {}
             Activity::Recording(recording) => {
-                let notes = recording.reconnect_if_lost();
+                let notes = recording.keep_going();
                 self.levels = recording.levels();
+                let is_full = recording.is_full();
                 self.show_notes(notes);
+                if is_full {
+                    self.stop_recording("The recording reached the largest size, so it stopped.");
+                }
             }
             Activity::Transcribing { path, result, .. } => {
                 let finished = match result.try_recv() {
@@ -183,7 +205,7 @@ impl App {
             Ok(lines) => lines,
             Err(error) if path.is_dir() => {
                 let sound = path.join("mic.wav");
-                return self.show_error(format!("{error:#}. The sound is saved, open {} to retry.", sound.display()));
+                return self.show_error(format!("{error:#}. The sound is saved. To try again, click \"Transcribe a file...\" and choose {}", sound.display()));
             }
             Err(error) => return self.show_error(format!("{error:#}")),
         };
@@ -226,7 +248,7 @@ impl App {
         match &self.activity {
             Activity::Idle => {
                 let just_copied = self.copied.is_some_and(|copied| copied.elapsed() < SHORT_MESSAGE);
-                let text = if just_copied { "Copied, paste it to your agent" } else { "Ready" };
+                let text = if just_copied { "Copied, you can paste it now" } else { "Ready" };
                 Status { text: text.into(), since: None, hearing: None, note }
             }
             Activity::Recording(recording) => Status {
@@ -235,14 +257,14 @@ impl App {
                 hearing: Some(self.levels.map(|level| level > HEARD_LEVEL)),
                 note,
             },
-            Activity::Transcribing { since, .. } => {
-                Status { text: "Transcribing".into(), since: Some(*since), hearing: None, note }
+            Activity::Transcribing { since, progress, .. } => {
+                Status { text: progress.lock().unwrap().clone(), since: Some(*since), hearing: None, note }
             }
         }
     }
 
     /**
-     * Closes the files of a recording, or gives Whisper a moment to stop.
+     * Closes the files of a recording, or gives the model a moment to stop.
      */
     pub fn close(&mut self) {
         match std::mem::replace(&mut self.activity, Activity::Idle) {

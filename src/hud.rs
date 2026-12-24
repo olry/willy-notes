@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use winsafe::guard::DeleteObjectGuard;
 use winsafe::prelude::*;
-use winsafe::{co, gui, AnyResult, COLORREF, HBRUSH, HDC, HFONT, HWND, POINT, RECT, SIZE};
+use winsafe::{co, gui, msg, AnyResult, COLORREF, HBRUSH, HDC, HFONT, HWND, POINT, RECT, SIZE};
 
 const WIDTH: i32 = 300;
 const HEIGHT: i32 = 26;
@@ -49,7 +49,8 @@ pub struct Hud {
 
 impl Hud {
     /**
-     * Prepares the line. It appears together with the settings page.
+     * Prepares the line. It appears together with the settings page, and when
+     * Windows asks it to close, the whole app closes.
      */
     pub fn new(page: &gui::WindowMain) -> Self {
         let window = gui::WindowModeless::new(page, gui::WindowModelessOpts {
@@ -70,6 +71,8 @@ impl Hud {
             created.float()?;
             Ok(0)
         });
+        let page = page.clone();
+        hud.window.on().wm_close(move || Ok(unsafe { page.hwnd().PostMessage(msg::WmClose {}) }?));
         let painted = hud.clone();
         hud.window.on().wm_paint(move || {
             painted.paint().ok();

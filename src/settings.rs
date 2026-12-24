@@ -1,14 +1,16 @@
 //! Reads and writes settings.toml and finds the app's folders.
 
 use crate::transcribe;
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const NVIDIA_DRIVER: &str = r"C:\Windows\System32\nvcuda.dll";
+
+/// What to do when a program or a model is not where it should be.
+pub const MISSING_FILE: &str = "a file of Willy Notes is missing, run the installer again";
 
 /**
  * Everything that can change without touching the code.
@@ -35,8 +37,7 @@ pub struct Settings {
 
 impl Settings {
     /**
-     * Loads settings.toml from the app folder. When the chosen model is not
-     * installed, the first installed one takes its place.
+     * Loads settings.toml from the app folder.
      */
     pub fn load() -> Result<Self> {
         let home = find_home()?;
@@ -44,11 +45,25 @@ impl Settings {
         let mut settings: Settings =
             toml::from_str(&text).context("settings.toml has a mistake in it")?;
         settings.home = home;
-        if !transcribe::is_installed(&settings.transcriber, &settings) {
-            let mut models = ["cohere", "parakeet", "whisper", "server"].into_iter();
-            settings.transcriber = models.find(|name| transcribe::is_installed(name, &settings)).unwrap_or_default().into();
-        }
+        settings.replace_missing_model();
         Ok(settings)
+    }
+
+    /**
+     * Takes the first installed model when the chosen one is not installed.
+     *
+     * When only the server is left its address is forgotten, so a recording
+     * never leaves this PC without the user asking for it.
+     */
+    fn replace_missing_model(&mut self) {
+        if transcribe::is_installed(&self.transcriber, self) {
+            return;
+        }
+        let installed = transcribe::MODELS.iter().find(|model| transcribe::is_installed(model.1, self));
+        self.transcriber = installed.map_or(transcribe::SERVER, |model| model.1).into();
+        if self.transcriber == transcribe::SERVER {
+            self.server_address.clear();
+        }
     }
 
     /**
@@ -71,6 +86,15 @@ impl Settings {
     }
 
     /**
+     * The same, or what to do when the file is not there.
+     */
+    pub fn installed_model(&self, name: &str) -> Result<PathBuf> {
+        let path = self.model(name);
+        ensure!(path.is_file(), "{MISSING_FILE} ({name})");
+        Ok(path)
+    }
+
+    /**
      * Prepares a program of the tools folder, without a console window.
      */
     pub fn tool(&self, name: &str) -> Command {
@@ -78,13 +102,6 @@ impl Settings {
         command.creation_flags(NO_WINDOW);
         command
     }
-}
-
-/**
- * Whether this PC can run Whisper. The Nvidia driver installs this file.
- */
-pub fn has_nvidia_card() -> bool {
-    Path::new(NVIDIA_DRIVER).exists()
 }
 
 /**
@@ -120,6 +137,34 @@ mod tests {
         let text = std::fs::read_to_string(home.join("settings.toml")).unwrap();
         let loaded = Settings { home: home.clone(), ..toml::from_str(&text).unwrap() };
         assert!(loaded == settings);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+    /**
+     * The address of an old server must not be used by surprise.
+     */
+    #[test]
+    fn a_missing_model_is_replaced_by_an_installed_one_but_never_sends_sound_to_an_old_server() {
+        let home = std::env::temp_dir().join("willy-notes-models-test");
+        std::fs::create_dir_all(home.join("models")).unwrap();
+        let old = Settings {
+            transcriber: "cohere".into(),
+            server_address: "https://api.example.com/v1".into(),
+            home: home.clone(),
+            ..Default::default()
+        };
+        let mut alone = old.clone();
+        alone.replace_missing_model();
+        assert_eq!((alone.transcriber.as_str(), alone.server_address.as_str()), ("server", ""));
+
+        std::fs::write(old.model("parakeet-ultra-Q8_0.gguf"), "").unwrap();
+        let mut replaced = old.clone();
+        replaced.replace_missing_model();
+        assert_eq!(replaced.transcriber, "parakeet");
+        assert_eq!(replaced.server_address, old.server_address);
+
+        let mut chosen = Settings { transcriber: "server".into(), ..old.clone() };
+        chosen.replace_missing_model();
+        assert_eq!(chosen.server_address, old.server_address);
         std::fs::remove_dir_all(home).unwrap();
     }
 }

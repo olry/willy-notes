@@ -1,7 +1,7 @@
 //! OpenAI Whisper, run by the whisper.cpp program in the tools folder.
 
 use super::STOP;
-use crate::settings::Settings;
+use crate::settings::{Settings, MISSING_FILE};
 use crate::words;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -10,6 +10,7 @@ use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+const FOLDER_START: &str = "willy-notes-";
 const CLIPS_PER_RUN: usize = 100;
 const DOUBT_BELOW: f64 = 0.4;
 
@@ -17,11 +18,23 @@ const DOUBT_BELOW: f64 = 0.4;
  * Writes the clips to a temporary folder and reads Whisper's answers back.
  */
 pub fn transcribe(clips: &[Vec<f32>], settings: &Settings, on_progress: &dyn Fn(usize)) -> Result<Vec<String>> {
-    let folder = std::env::temp_dir().join(format!("willy-notes-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("{FOLDER_START}{}", std::process::id()));
     std::fs::create_dir_all(&folder)?;
     let result = transcribe_in(&folder, clips, settings, on_progress);
     std::fs::remove_dir_all(&folder).ok();
     result
+}
+
+/**
+ * Deletes the voices that stayed in the temporary folder after a crash.
+ */
+pub fn delete_leftovers() {
+    for file in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if name.strip_prefix(FOLDER_START).is_some_and(|process| process.parse::<u32>().is_ok()) {
+            std::fs::remove_dir_all(file.path()).ok();
+        }
+    }
 }
 
 /**
@@ -62,11 +75,8 @@ fn run_program(
     settings: &Settings,
     on_progress: &dyn Fn(usize),
 ) -> Result<()> {
-    let model = settings.model(&settings.whisper_model);
-    let models_folder = model.parent().context("whisper_model is empty")?;
-    if !model.is_file() {
-        bail!("model not found: {}", model.display());
-    }
+    let model = settings.installed_model(&settings.whisper_model)?;
+    let models_folder = model.parent().context(MISSING_FILE)?;
     let mut command = settings.tool("whisper/bin/Release/whisper-cli.exe");
     command.current_dir(models_folder).arg("-m").arg(&settings.whisper_model);
     command.args(["-l", &settings.language, "--prompt", &for_old_encoding(&words::prompt(settings)), "-ojf", "-ml", "1", "-sow"]);
@@ -77,7 +87,7 @@ fn run_program(
         .stdout(Stdio::null())
         .stderr(std::fs::File::create(log_path)?)
         .spawn()
-        .context("could not start whisper-cli.exe")?;
+        .context(MISSING_FILE)?;
     let status = loop {
         if let Some(status) = process.try_wait()? {
             break status;

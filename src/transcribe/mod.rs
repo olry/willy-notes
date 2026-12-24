@@ -1,20 +1,39 @@
 //! Turns sound into words.
 //!
 //! To add a model of transcribe.cpp: put its file in the models folder and add
-//! one line to `transcribe` and one to `is_installed`. For anything else, write one file like server.rs.
+//! one line to `MODELS`, one to `transcribe` and one to `is_installed`. For
+//! anything else, write one file like server.rs.
 
 mod engine;
 mod server;
 mod whisper;
 
-pub use server::is_this_pc;
+pub use server::{host, is_this_pc};
+pub use whisper::delete_leftovers;
 
-use crate::settings::{has_nvidia_card, Settings};
+use crate::settings::Settings;
 use crate::types::SAMPLE_RATE;
 use anyhow::{bail, Result};
 use std::io::Cursor;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
+/// The name in the window, the name in settings.toml and an explanation.
+pub type Model = (&'static str, &'static str, &'static str);
+
+/// The first installed one is used when the chosen one is missing.
+pub const MODELS: [Model; 4] = [
+    ("Cohere", "cohere", "The best choice for most people."),
+    ("Parakeet", "parakeet", "The fastest without a good graphics card, but it makes more mistakes."),
+    ("Whisper", "whisper", "Slower, but it can use the meeting type and the names above."),
+    ("My own server", SERVER, "A model that runs on another computer or online."),
+];
+
+pub const SERVER: &str = "server";
+pub const NO_MODEL: &str =
+    "No model is installed. Run the installer again and choose one, or type the address of your server in Advanced settings";
+/// The Nvidia driver installs this file.
+const NVIDIA_DRIVER: &str = r"C:\Windows\System32\nvcuda.dll";
 const COHERE: &str = "cohere-transcribe-2.0-Q8_0.gguf";
 const PARAKEET: &str = "parakeet-ultra-Q8_0.gguf";
 
@@ -31,19 +50,20 @@ pub fn transcribe(clips: &[Vec<f32>], settings: &Settings, on_progress: &dyn Fn(
         "cohere" => engine::transcribe(COHERE, clips, settings, on_progress),
         "parakeet" => engine::transcribe(PARAKEET, clips, settings, on_progress),
         "whisper" => whisper::transcribe(clips, settings, on_progress),
-        "server" => server::transcribe(clips, settings, on_progress),
+        SERVER => server::transcribe(clips, settings, on_progress),
         other => bail!("settings.toml: unknown transcriber \"{other}\", use cohere, parakeet, whisper or server"),
     }
 }
 
 /**
- * Whether this PC has what a model needs. Your own server needs nothing here.
+ * Whether this PC has what a model needs. Whisper needs an Nvidia card, your
+ * own server needs nothing here.
  */
 pub fn is_installed(transcriber: &str, settings: &Settings) -> bool {
     match transcriber {
         "cohere" => settings.model(COHERE).is_file(),
         "parakeet" => settings.model(PARAKEET).is_file(),
-        "whisper" => has_nvidia_card() && settings.model(&settings.whisper_model).is_file(),
+        "whisper" => Path::new(NVIDIA_DRIVER).exists() && settings.model(&settings.whisper_model).is_file(),
         _ => true,
     }
 }
@@ -52,7 +72,7 @@ pub fn is_installed(transcriber: &str, settings: &Settings) -> bool {
  * Whether a model can be told the meeting type and the names.
  */
 pub fn uses_words(transcriber: &str) -> bool {
-    ["whisper", "server"].contains(&transcriber)
+    ["whisper", SERVER].contains(&transcriber)
 }
 
 /**

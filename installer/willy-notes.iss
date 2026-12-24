@@ -101,6 +101,10 @@ Name: "{autodesktop}\Willy Notes"; Filename: "{app}\willy-notes.exe"; Tasks: des
 [Run]
 Filename: "{app}\willy-notes.exe"; Description: "Open Willy Notes"; Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+; Forgets the key of the user's server, kept in the Windows password store.
+Filename: "{sys}\cmdkey.exe"; Parameters: "/delete:""server key.Willy Notes"""; Flags: runhidden; RunOnceId: "ForgetKey"
+
 [UninstallDelete]
 Type: files; Name: "{app}\tools\ffmpeg.exe"
 Type: files; Name: "{app}\settings.toml"
@@ -139,5 +143,5 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and IsMissing('tools\ffmpeg.exe') then
     if not RenameFile(ExpandConstant('{app}\tools\ffmpeg-9.1-essentials_build\bin\ffmpeg.exe'), ExpandConstant('{app}\tools\ffmpeg.exe')) then
-      MsgBox('ffmpeg could not be installed. Please run this installer again.', mbError, MB_OK);
+      MsgBox('A file that Willy Notes needs could not be installed. Please run this installer again.', mbError, MB_OK);
 end;

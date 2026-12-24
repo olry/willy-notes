@@ -3,15 +3,19 @@
 use crate::devices;
 use anyhow::{bail, Context, Result};
 use cpal::traits::{DeviceTrait, StreamTrait};
-use cpal::{Device, ErrorKind, FromSample, Sample, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
+use cpal::{Device, DeviceId, ErrorKind, FromSample, Sample, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
 use std::fs::File;
 use std::io::BufWriter;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const LARGEST_GAP_SECONDS: f64 = 0.2;
 const SAFE_EVERY_SECONDS: u64 = 5;
+const LOOK_FOR_DEVICES_EVERY: Duration = Duration::from_secs(2);
+
+/// A WAV file cannot be larger than 4 GB, and one sample takes two bytes.
+const LARGEST_FILE_SAMPLES: u64 = 2_000_000_000;
 
 /**
  * One WAV file being written.
@@ -32,6 +36,26 @@ struct TrackFile {
 
 impl TrackFile {
     /**
+     * Creates an empty file that can already be opened.
+     */
+    fn create(path: &Path, sample_rate: u32, started: Instant) -> Result<Self> {
+        let format =
+            hound::WavSpec { channels: 1, sample_rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut writer = hound::WavWriter::create(path, format)?;
+        writer.flush()?;
+        Ok(Self {
+            writer,
+            sample_rate: sample_rate as usize,
+            samples_written: 0,
+            samples_safe: 0,
+            started,
+            peak: 0.0,
+            device_lost: false,
+            error: None,
+        })
+    }
+
+    /**
      * Adds silence until the file is as long as the time that has passed.
      */
     fn fill_gap(&mut self, incoming: usize) -> Result<(), hound::Error> {
@@ -43,15 +67,43 @@ impl TrackFile {
             }
             self.samples_written += missing;
         }
+        self.save_often()
+    }
+
+    /**
+     * Fills a long silence while it lasts, so it is not written all at once at
+     * the end. The last second is left for sound that is still on its way.
+     */
+    fn follow_clock(&mut self) {
+        let filled = self.fill_gap(self.sample_rate);
+        self.remember_error(filled);
+    }
+
+    /**
+     * Makes the file readable every few seconds, so a crash loses very little.
+     */
+    fn save_often(&mut self) -> Result<(), hound::Error> {
+        if self.samples_written - self.samples_safe > SAFE_EVERY_SECONDS * self.sample_rate as u64 {
+            self.writer.flush()?;
+            self.samples_safe = self.samples_written;
+        }
         Ok(())
+    }
+
+    /**
+     * Keeps the reason when the sound could not be written, to show it.
+     */
+    fn remember_error(&mut self, written: Result<(), hound::Error>) {
+        if let Err(error) = written {
+            self.error = Some(format!("Cannot save the sound: {error}"));
+        }
     }
 
     /**
      * Mixes a block down to one channel and writes it.
      *
      * A new device can have another sample rate than the file, so samples are
-     * repeated or skipped to match. The file is made readable every few
-     * seconds, so a crash loses very little.
+     * repeated or skipped to match.
      */
     fn write<T: SizedSample>(
         &mut self,
@@ -73,11 +125,7 @@ impl TrackFile {
             self.writer.write_sample((mono * i16::MAX as f32) as i16)?;
         }
         self.samples_written += sample_count as u64;
-        if self.samples_written - self.samples_safe > SAFE_EVERY_SECONDS * self.sample_rate as u64 {
-            self.writer.flush()?;
-            self.samples_safe = self.samples_written;
-        }
-        Ok(())
+        self.save_often()
     }
 }
 
@@ -90,6 +138,8 @@ type SharedFile = Arc<Mutex<Option<TrackFile>>>;
 struct LiveTrack {
     file: SharedFile,
     stream: Option<Stream>,
+    device: Option<DeviceId>,
+    looked_for_devices: Instant,
     is_microphone: bool,
     wanted: String,
 }
@@ -102,26 +152,16 @@ impl LiveTrack {
      */
     fn start(path: PathBuf, is_microphone: bool, wanted: &str, started: Instant) -> Result<(Self, Option<String>)> {
         let (device, format, note) = devices::find(is_microphone, wanted)?;
-        let wav_format = hound::WavSpec {
-            channels: 1,
-            sample_rate: format.sample_rate(),
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
+        let file = Arc::new(Mutex::new(Some(TrackFile::create(&path, format.sample_rate(), started)?)));
+        let track = Self {
+            stream: Some(listen(&device, &format, &file)?),
+            file,
+            device: device.id().ok(),
+            looked_for_devices: started,
+            is_microphone,
+            wanted: wanted.into(),
         };
-        let mut writer = hound::WavWriter::create(path, wav_format)?;
-        writer.flush()?;
-        let file = Arc::new(Mutex::new(Some(TrackFile {
-            writer,
-            sample_rate: format.sample_rate() as usize,
-            samples_written: 0,
-            samples_safe: 0,
-            started,
-            peak: 0.0,
-            device_lost: false,
-            error: None,
-        })));
-        let stream = Some(listen(&device, &format, &file)?);
-        Ok((Self { file, stream, is_microphone, wanted: wanted.into() }, note))
+        Ok((track, note))
     }
 
     /**
@@ -143,24 +183,34 @@ impl LiveTrack {
     }
 
     /**
-     * Looks for a device again after a headset was plugged or unplugged.
+     * Moves to another device when this one is lost, or when a better one was
+     * connected: the wanted one, or the one Windows now uses.
      *
      * Tells when it is not the wanted one.
      */
-    fn reconnect_if_lost(&mut self) -> Option<String> {
-        if self.with_file(|file| std::mem::take(&mut file.device_lost)) != Some(true) {
+    fn follow_devices(&mut self) -> Option<String> {
+        let is_lost = self.with_file(|file| std::mem::take(&mut file.device_lost))?;
+        if is_lost {
+            self.stream = None;
+        } else if self.looked_for_devices.elapsed() < LOOK_FOR_DEVICES_EVERY {
             return None;
+        } else {
+            self.looked_for_devices = Instant::now();
+            let best = devices::choose(self.is_microphone, &self.wanted).and_then(|(_, device)| device.id().ok());
+            if best.is_none() || best == self.device {
+                return None;
+            }
         }
-        self.stream = None;
         let found = devices::find(self.is_microphone, &self.wanted)
-            .and_then(|(device, format, note)| Ok((listen(&device, &format, &self.file)?, note)));
+            .and_then(|(device, format, note)| Ok((listen(&device, &format, &self.file)?, device.id().ok(), note)));
         match found {
-            Ok((stream, note)) => {
+            Ok((stream, device, note)) => {
                 self.stream = Some(stream);
+                self.device = device;
                 note
             }
             Err(_) => {
-                self.with_file(|file| file.device_lost = true);
+                self.with_file(|file| file.device_lost |= is_lost);
                 None
             }
         }
@@ -191,12 +241,24 @@ impl Recording {
     }
 
     /**
-     * Must be called often, so a changed headset is noticed quickly.
+     * Must be called often, so a changed headset is noticed quickly and both
+     * files stay as long as the meeting.
      *
      * Gives a note for each wanted device that was replaced by another one.
      */
-    pub fn reconnect_if_lost(&mut self) -> Vec<String> {
-        self.tracks.iter_mut().filter_map(LiveTrack::reconnect_if_lost).collect()
+    pub fn keep_going(&mut self) -> Vec<String> {
+        for track in &self.tracks {
+            track.with_file(TrackFile::follow_clock);
+        }
+        self.tracks.iter_mut().filter_map(LiveTrack::follow_devices).collect()
+    }
+
+    /**
+     * True when a file is about to reach the largest size it can have.
+     */
+    pub fn is_full(&self) -> bool {
+        let is_full = |file: &mut TrackFile| file.samples_written > LARGEST_FILE_SAMPLES;
+        self.tracks.iter().any(|track| track.with_file(is_full) == Some(true))
     }
 
     /**
@@ -265,9 +327,8 @@ where
         format.config(),
         move |block: &[T], _: &cpal::InputCallbackInfo| {
             if let Some(file) = sound_file.lock().unwrap().as_mut() {
-                if let Err(error) = file.write(block, channels, device_rate) {
-                    file.error = Some(format!("Cannot save the sound: {error}"));
-                }
+                let written = file.write(block, channels, device_rate);
+                file.remember_error(written);
             }
         },
         move |error| {
@@ -303,7 +364,7 @@ mod tests {
             track.with_file(|file| file.device_lost = true);
         }
         assert!(recording.problem().is_some());
-        recording.reconnect_if_lost();
+        recording.keep_going();
         assert_eq!(recording.problem(), None);
         std::thread::sleep(std::time::Duration::from_secs(1));
         recording.stop().unwrap();
@@ -321,24 +382,26 @@ mod tests {
     #[test]
     fn a_device_with_another_sample_rate_keeps_the_right_speed() {
         let path = std::env::temp_dir().join("willy-notes-rate-test.wav");
-        let format = hound::WavSpec {
-            channels: 1,
-            sample_rate: 48_000,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut file = TrackFile {
-            writer: hound::WavWriter::create(&path, format).unwrap(),
-            sample_rate: 48_000,
-            samples_written: 0,
-            samples_safe: 0,
-            started: Instant::now(),
-            peak: 0.0,
-            device_lost: false,
-            error: None,
-        };
+        let mut file = TrackFile::create(&path, 48_000, Instant::now()).unwrap();
         file.write(&[0.5f32; 320], 2, 16_000).unwrap();
         assert_eq!(file.samples_written, 480);
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+    /**
+     * Windows sends nothing while the computer is silent. After ten seconds the
+     * file must already hold nine of them and be readable.
+     */
+    #[test]
+    fn a_long_silence_is_written_while_it_lasts() {
+        let path = std::env::temp_dir().join("willy-notes-silence-test.wav");
+        let ten_seconds_ago = Instant::now() - Duration::from_secs(10);
+        let mut file = TrackFile::create(&path, 16_000, ten_seconds_ago).unwrap();
+        file.follow_clock();
+        assert!(file.error.is_none());
+        assert!((144_000..152_000).contains(&file.samples_written));
+        let readable = hound::WavReader::open(&path).unwrap().duration() as u64;
+        assert_eq!(readable, file.samples_written);
         drop(file);
         std::fs::remove_file(path).unwrap();
     }
