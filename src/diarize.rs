@@ -15,7 +15,7 @@ pub fn find_turns(samples: &[f32], settings: &Settings) -> Result<Vec<Turn>> {
     }
     let mut model = Sortformer::with_config(
         settings.model("nemotron3_diar_v3.onnx"),
-        Some(onnx::config()?),
+        Some(onnx::config(settings)?),
         DiarizationConfig::default(),
     )?;
     let segments = model.diarize(samples.to_vec(), SAMPLE_RATE as u32, 1)?;

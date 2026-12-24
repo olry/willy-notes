@@ -47,6 +47,11 @@ Name: "whisper"; Description: "Whisper: can use names and meeting types, needs a
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"
 
+[InstallDelete]
+; Files of version 1.0.0 that are not used anymore.
+Type: files; Name: "{app}\DirectML.dll"
+Type: files; Name: "{app}\LICENSE.md"
+
 [Files]
 Source: "..\target\release\willy-notes.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\installer\files\*"; DestDir: "{app}"; Flags: ignoreversion
@@ -54,6 +59,7 @@ Source: "..\target\installer\files\*.dll"; DestDir: "{app}\tools\whisper\bin\Rel
 Source: "..\settings.toml"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\words\*"; DestDir: "{app}\words"; Flags: ignoreversion
 Source: "..\tools\transcribe\*"; DestDir: "{app}\tools\transcribe"; Flags: ignoreversion recursesubdirs
+Source: "..\tools\onnxruntime\*"; DestDir: "{app}\tools\onnxruntime"; Flags: ignoreversion
 
 ; Speaker detection, always needed.
 Source: "{#HuggingFace}/altunenes/parakeet-rs/resolve/6dc29320cd91b7f89552bd27cf2042faebc65f70/nemotron-3-diarization/nemotron3_diar_v3.onnx"; \

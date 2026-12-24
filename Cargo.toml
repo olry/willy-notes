@@ -1,6 +1,6 @@
 [package]
 name = "willy-notes"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -12,7 +12,7 @@ encoding_rs = "0.8.44"
 hound = "3.5.1"
 keyring = "4.2.0"
 libloading = "0.9.1"
-parakeet-rs = { version = "0.5.0", features = ["sortformer"] }
+parakeet-rs = { version = "0.5.0", default-features = false, features = ["api-28", "cpu", "load-dynamic", "sortformer"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }

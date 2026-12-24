@@ -1,0 +1,53 @@
+# Tests the app and builds the installer from the public code.
+# A tag like v1.0.1 also makes a draft release with the installer in it.
+name: Installer
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "innosetup.exe is not the expected file" }
+          Start-Process $setup -ArgumentList "/VERYSILENT", "/CURRENTUSER" -Wait
+      - name: Test
+        run: cargo test --release --locked
+      - name: Build the installer
+        run: python installer/make_installer.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: WillyNotesSetup
+          path: target/installer/WillyNotesSetup.exe
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download ${{ github.run_id }} --name WillyNotesSetup
+          gh release create "$GITHUB_REF_NAME" WillyNotesSetup.exe --draft --verify-tag --title "Willy Notes ${GITHUB_REF_NAME#v}" --generate-notes

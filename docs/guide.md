@@ -29,7 +29,7 @@ Start with `src/pipeline.rs`, it is the whole app in one function. Each step is 
 | `window.rs` | the settings page, made of normal Windows controls |
 | `hud.rs` | the status line in the top right corner |
 
-The rest is small: `main.rs` starts the app, `types.rs` holds the shared structs, `settings.rs` reads and writes `settings.toml`, `words.rs` builds the hint for Whisper, `server_key.rs` keeps the key of your server, `meetings.rs` creates the folder of a meeting, `clipboard.rs` copies, `dialog.rs` asks for a file or folder, `onnx.rs` starts the library of the speaker model. `build.rs` adds the icon `willy.ico`.
+The rest is small: `main.rs` starts the app, `types.rs` holds the shared structs, `settings.rs` reads and writes `settings.toml`, `words.rs` builds the hint for Whisper, `server_key.rs` keeps the key of your server, `meetings.rs` creates the folder of a meeting, `clipboard.rs` copies, `dialog.rs` asks for a file or folder, `onnx.rs` starts `onnxruntime.dll` for the speaker model. `build.rs` adds the icon `willy.ico`.
 
 ## Swapping models
 
@@ -85,13 +85,14 @@ They are too big for GitHub.
 | `models/cohere-transcribe-2.0-Q8_0.gguf` | Cohere, from [handy-computer](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) |
 | `models/parakeet-ultra-Q8_0.gguf` | Parakeet, from [handy-computer](https://huggingface.co/handy-computer/parakeet-ultra-gguf) |
 | `tools/transcribe/` | the `windows-x86_64-cpu-vulkan` files of [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0). Another version may not work. |
+| `tools/onnxruntime/` | `onnxruntime.dll` of [onnxruntime 1.28.0](https://github.com/microsoft/onnxruntime/releases/tag/v1.28.0), the `win-x64` file. Newer versions can send usage data to Microsoft. |
 | `tools/whisper/bin/Release/` | the Windows CUDA build of [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) |
 | `tools/ffmpeg.exe` | reads audio and video files |
 
 ## The installer
 
-`python installer/make_installer.py` builds the app and `target/installer/WillyNotesSetup.exe`. It needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and Visual Studio with C++. The pages and the downloads are in `installer/willy-notes.iss`. Each download has a fixed version and is checked before it is used.
+`python installer/make_installer.py` builds the app and `target/installer/WillyNotesSetup.exe`. It needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and Visual Studio with C++. The pages and the downloads are in `installer/willy-notes.iss`. Each download has a fixed version and is checked before it is used. The script also gets `tools/transcribe/` and `tools/onnxruntime/` when they are missing.
 
-For a new version, change `version` in `Cargo.toml`, run the script and add the file to a GitHub release.
+For a new version, change `version` in `Cargo.toml` and push a tag like `v1.0.1`. GitHub then runs the tests, builds the installer and puts it in a draft release (`.github/workflows/installer.yml`). Read the draft, then publish it.
 
 The animation of the README is drawn by `docs/make_gif.py`, and its benchmark charts by `docs/make_charts.py`. The accuracy comes from `voice-test/score.py` (the "fair" score).

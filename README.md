@@ -91,6 +91,14 @@ To run it from the code, you also need the speech models, which are too big for 
 
 Please respect the privacy laws where you live. Tell everyone that you are recording, and only do it if they all agree. You are responsible for how you use the app.
 
+## Code signing policy
+
+The releases are not signed yet. I plan to use free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committer, reviewer and approver: [Ramy Ouabel](https://github.com/olry)
+- Privacy: this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. If you connect your own server, your audio is sent to it. The installer downloads the models from Hugging Face and GitHub.
+- GitHub builds each installer from the code in this repo, starting with version 1.0.1.
+
 ## License
 
 Copyright 2026 Ramy Ouabel. This app is open source under the [GNU GPL v3](LICENSE). You can use, change and share it. If you share your own version, you must share its code under the same license.
