@@ -1,0 +1,91 @@
+# Willy Notes guide
+
+Sound in, full transcript out. Made for Quebec French/English meetings. Everything runs on this computer, unless you choose your own server.
+
+1. Press Ctrl+Alt+R from anywhere to start, and again to stop. Or press **Transcribe a file...** in the window.
+2. Wait. The line in the top right corner shows what the app is doing.
+3. The transcript is copied by itself. Paste it to your agent.
+
+The window is the settings page. It saves by itself, and minimizing it keeps the app running. Closing it quits. **Advanced settings** shows the ones most people never need.
+
+The first microphone in the list is the automatic choice: the Windows one, unless that is a camera or a virtual device. Then it is the one of your headset, or any other real microphone.
+
+Each meeting gets a folder in `Documents\Willy Notes`, sorted by day then time like `2026-12-23\14h05`, or where **Save to** says, with the transcript and the sound. Wear a headset during calls: with speakers, your microphone also hears the others. To transcribe a recording again, open its `mic.wav`. On a call you are "Me" and the others are "Speaker 1", "Speaker 2".
+
+## How the code reads
+
+Start with `src/pipeline.rs`, it is the whole app in one function. Each step is one file:
+
+| File | Job |
+|---|---|
+| `devices.rs` | lists microphones and speakers, picks the automatic one |
+| `record.rs` | microphone + computer sound to two WAV files |
+| `import.rs` | any audio or video file to samples |
+| `diarize.rs` | who talked when (Nemotron 3) |
+| `transcribe/` | what they said, one file per model |
+| `merge.rs` | joins turns, marks overlaps |
+| `output.rs` | builds the text |
+| `app.rs` | what the app is doing: waiting, recording or transcribing |
+| `window.rs` | the settings page, made of normal Windows controls |
+| `hud.rs` | the status line in the top right corner |
+
+The rest is small: `main.rs` starts the app, `types.rs` holds the shared structs, `settings.rs` reads and writes `settings.toml`, `words.rs` builds the hint for Whisper, `server_key.rs` keeps the key of your server, `meetings.rs` creates the folder of a meeting, `clipboard.rs` copies, `dialog.rs` asks for a file or folder, `onnx.rs` starts the library of the speaker model. `build.rs` adds the icon `willy.ico`.
+
+## Swapping models
+
+- Another Whisper size: put the file in `models/`, change `whisper_model` in `settings.toml`.
+- Cohere, Parakeet or Whisper: choose the model in the window. Whisper needs an Nvidia card; without one it is grayed out. Only Whisper marks unsure words with `[?]`.
+- Cohere and Parakeet use any graphics card that supports Vulkan (only tested on Nvidia), or the processor when there is none or when it fails.
+- Another model of [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): put its `.gguf` file in `models/`, add one line to `transcribe` in `src/transcribe/mod.rs` and one to `MODELS` in `window.rs`.
+- Any other model: write one file in `src/transcribe/`, add its `mod` line, then the same two lines.
+- Another speaker model: rewrite `find_turns` in `diarize.rs`.
+
+Close the app before you edit `settings.toml` by hand, because the window writes it too.
+
+## My own server
+
+To use a model that runs on another computer, or an online service. Choose **My own server** and type its address: a port (`8000`), a base address (`http://192.168.1.20:8000/v1`) or the full one. It must be a speech-to-text server that copies OpenAI's format (`/v1/audio/transcriptions`). Chat servers like Ollama do not work.
+
+- Only the words come from the server. Who said what is still found on this PC.
+- The page says when your audio leaves the PC. Ask the people you record first.
+- The key is kept in the Windows password store, never in `settings.toml`.
+- There are no `[?]` marks, because this format does not say which words are unsure.
+
+This PC can be the server for a friend on the same network, from the `models` folder. It has no key, so anyone on that network can use it while it runs:
+
+    ..\tools\whisper\bin\Release\whisper-server.exe -m ggml-large-v3-q5_0.bin --host 0.0.0.0 --port 8000 --inference-path /v1/audio/transcriptions
+
+## Names and meeting types
+
+Both tell Whisper, or your own server, how to spell words. Cohere and Parakeet cannot use them, so the page grays them out.
+
+- **Names to spell right**: your friends and projects, separated by commas.
+- **Meeting type**: each text file in `words/` is one type, with one term per line, the most important first. Add a file and it is in the list next time you open the app. Whisper only accepts a short hint, so if a list is too long its last terms are dropped.
+
+Keep `example` in `settings.toml` general: if it contains something people really say, Whisper may skip that sentence.
+
+## Build and test
+
+    cargo build --release
+    cargo test --release
+    cargo test --release -- --ignored
+
+The last one uses the real models, and the real microphone for two seconds. Without the window, from PowerShell: `cmd /c "target\release\willy-notes.exe recording.mp4 > transcript.txt"`.
+
+The app needs `models/`, `tools/`, `words/` and `settings.toml` in its folder or a folder above it.
+
+## Files that are not in this repo
+
+They are too big for GitHub.
+
+| Where | What |
+|---|---|
+| `models/ggml-large-v3-q5_0.bin` | Whisper, from [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) |
+| `models/nemotron3_diar_v3.onnx` | who talked when, from [altunenes/parakeet-rs](https://huggingface.co/altunenes/parakeet-rs) |
+| `models/cohere-transcribe-2.0-Q8_0.gguf` | Cohere, from [handy-computer](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) |
+| `models/parakeet-ultra-Q8_0.gguf` | Parakeet, from [handy-computer](https://huggingface.co/handy-computer/parakeet-ultra-gguf) |
+| `tools/transcribe/` | the `windows-x86_64-cpu-vulkan` files of [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0). Another version may not work. |
+| `tools/whisper/bin/Release/` | the Windows CUDA build of [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) |
+| `tools/ffmpeg.exe` | reads audio and video files |
+
+The animation of the README is drawn by `docs/make_gif.py`, and its benchmark charts by `docs/make_charts.py`. The accuracy comes from `voice-test/score.py` (the "fair" score).

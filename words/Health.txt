@@ -1,0 +1,20 @@
+CLSC
+RAMQ
+CHUM
+CIUSSS
+triage
+ordonnance
+posologie
+acétaminophène
+ibuprofène
+amoxicilline
+metformine
+IRM
+ECG
+prise de sang
+glycémie
+hypertension
+cholestérol
+TDAH
+physio
+omnipraticien

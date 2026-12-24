@@ -1,0 +1,20 @@
+PCB
+ESP32
+Arduino
+Raspberry Pi
+servo
+stepper
+PWM
+I2C
+SPI
+GPIO
+firmware
+breadboard
+datasheet
+KiCad
+LiPo
+MOSFET
+IMU
+LiDAR
+torque
+soudure

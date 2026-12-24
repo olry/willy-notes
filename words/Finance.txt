@@ -1,0 +1,20 @@
+hedge
+volatility
+options
+P&L
+backtest
+Sharpe ratio
+EBITDA
+cash flow
+put
+strike
+ETF
+CELI
+REER
+S&P 500
+NASDAQ
+bid-ask spread
+market maker
+futures
+drawdown
+Black-Scholes

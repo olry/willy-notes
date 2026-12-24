@@ -1,0 +1,20 @@
+system design
+Big O
+LeetCode
+two pointers
+sliding window
+hash map
+binary search
+BFS
+DFS
+dynamic programming
+behavioral
+take-home
+whiteboard
+recruiter
+referral
+new grad
+FAANG
+load balancer
+sharding
+RSU

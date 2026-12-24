@@ -1,0 +1,26 @@
+PART 1: SOLO (stay on 1)
+
+Ok so hier soir j'ai pushé mon code sur la branche dev, pis là le build a crashé direct. J'étais comme, what the hell, ça marchait sur ma machine. Fait que j'ai checké les logs, pis c'était juste une variable d'environnement qui manquait dans le pipeline.
+
+Anyway, j'ai fixé ça, mais là on a un autre problème. Le endpoint de login return un 500 une fois sur dix. I think it's a race condition, mais chu pas sûr. Faudrait que quelqu'un regarde le backend avant vendredi, parce que le prof veut une démo live.
+
+Pour le frontend, honnêtement, c'est pas pire. The dashboard is almost done, y reste juste le responsive pis deux trois bugs de CSS. J'ai ouvert une pull request, so if someone can review it tonight, ça serait malade.
+
+Pis pour la base de données, on avait dit PostgreSQL, right? Parce que là y'a du monde qui parle de switcher à Mongo, pis moi je suis comme, non, on change pas ça à deux semaines de la remise. Let's just keep it simple.
+
+Bon, action items. Moi je m'occupe du bug de login, I'll do it tomorrow morning. Le rapport, faut qu'y soit fini mercredi le 14, minimum quinze pages. Pis on se refait un meeting jeudi à 6 heures et demie. Ça marche-tu pour tout le monde?
+
+PART 2: KEEP TALKING (stay on 1)
+
+2 or 3 minutes about a bug you fixed or a project you are on. No reading.
+
+PART 3: THREE PEOPLE (press the number, then read. On [+] lines press + too)
+
+1:      Ok so, who's doing the slides? Parce que moi j'ai déjà le rapport.
+2: [+]  Attends, attends, le rapport est pas fini, y manque les tests.
+3: [+]  I can do the slides, mais j'ai besoin des screenshots.
+1:      Les screenshots sont dans le drive, je les ai uploadés hier.
+2: [+]  Non, c'est les vieux, the UI changed since then.
+3:      Ok, fait que 2, tu refais les screenshots, pis moi je fais les slides.
+1: [+]  Parfait, deal.
+2: [+]  Yeah ok, ce soir.

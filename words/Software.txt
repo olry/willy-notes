@@ -1,0 +1,20 @@
+backend
+frontend
+pipeline
+endpoint
+race condition
+pull request
+build
+PostgreSQL
+Mongo
+CSS
+login
+dashboard
+merge
+commit
+API
+Docker
+Kubernetes
+GitHub
+CI/CD
+TypeScript

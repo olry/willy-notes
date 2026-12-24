@@ -1,0 +1,20 @@
+wireframe
+Figma
+mockup
+user flow
+prototype
+UX
+UI
+design system
+padding
+kerning
+typographie
+sans-serif
+hover
+dark mode
+responsive
+persona
+moodboard
+Canva
+maquette
+Tailwind
