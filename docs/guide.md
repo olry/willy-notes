@@ -34,10 +34,10 @@ The rest is small: `main.rs` starts the app, `types.rs` holds the shared structs
 ## Swapping models
 
 - Another Whisper size: put the file in `models/`, change `whisper_model` in `settings.toml`.
-- Cohere, Parakeet or Whisper: choose the model in the window. Whisper needs an Nvidia card; without one it is grayed out. Only Whisper marks unsure words with `[?]`.
+- Cohere, Parakeet or Whisper: choose the model in the window. The window shows the ones that are in `models/`. Whisper also needs an Nvidia card. Only Whisper marks unsure words with `[?]`.
 - Cohere and Parakeet use any graphics card that supports Vulkan (only tested on Nvidia), or the processor when there is none or when it fails.
-- Another model of [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): put its `.gguf` file in `models/`, add one line to `transcribe` in `src/transcribe/mod.rs` and one to `MODELS` in `window.rs`.
-- Any other model: write one file in `src/transcribe/`, add its `mod` line, then the same two lines.
+- Another model of [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): put its `.gguf` file in `models/`, add one line to `transcribe` and one to `is_installed` in `src/transcribe/mod.rs`, and one to `MODELS` in `window.rs`.
+- Any other model: write one file in `src/transcribe/`, add its `mod` line, then the same three lines.
 - Another speaker model: rewrite `find_turns` in `diarize.rs`.
 
 Close the app before you edit `settings.toml` by hand, because the window writes it too.
@@ -87,5 +87,11 @@ They are too big for GitHub.
 | `tools/transcribe/` | the `windows-x86_64-cpu-vulkan` files of [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0). Another version may not work. |
 | `tools/whisper/bin/Release/` | the Windows CUDA build of [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) |
 | `tools/ffmpeg.exe` | reads audio and video files |
+
+## The installer
+
+`python installer/make_installer.py` builds the app and `target/installer/WillyNotesSetup.exe`. It needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and Visual Studio with C++. The pages and the downloads are in `installer/willy-notes.iss`. Each download has a fixed version and is checked before it is used.
+
+For a new version, change `version` in `Cargo.toml`, run the script and add the file to a GitHub release.
 
 The animation of the README is drawn by `docs/make_gif.py`, and its benchmark charts by `docs/make_charts.py`. The accuracy comes from `voice-test/score.py` (the "fair" score).

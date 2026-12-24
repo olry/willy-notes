@@ -1,7 +1,7 @@
 //! Turns sound into words.
 //!
 //! To add a model of transcribe.cpp: put its file in the models folder and add
-//! one line to `transcribe`. For anything else, write one file like server.rs.
+//! one line to `transcribe` and one to `is_installed`. For anything else, write one file like server.rs.
 
 mod engine;
 mod server;
@@ -9,7 +9,7 @@ mod whisper;
 
 pub use server::is_this_pc;
 
-use crate::settings::Settings;
+use crate::settings::{has_nvidia_card, Settings};
 use crate::types::SAMPLE_RATE;
 use anyhow::{bail, Result};
 use std::io::Cursor;
@@ -33,6 +33,18 @@ pub fn transcribe(clips: &[Vec<f32>], settings: &Settings, on_progress: &dyn Fn(
         "whisper" => whisper::transcribe(clips, settings, on_progress),
         "server" => server::transcribe(clips, settings, on_progress),
         other => bail!("settings.toml: unknown transcriber \"{other}\", use cohere, parakeet, whisper or server"),
+    }
+}
+
+/**
+ * Whether this PC has what a model needs. Your own server needs nothing here.
+ */
+pub fn is_installed(transcriber: &str, settings: &Settings) -> bool {
+    match transcriber {
+        "cohere" => settings.model(COHERE).is_file(),
+        "parakeet" => settings.model(PARAKEET).is_file(),
+        "whisper" => has_nvidia_card() && settings.model(&settings.whisper_model).is_file(),
+        _ => true,
     }
 }
 

@@ -10,6 +10,16 @@
   <img src="docs/willy.gif" width="736" alt="Willy and Miaouss talk while a small green dot writes their words on a notepad">
 </p>
 
+## Install it
+
+1. Download [WillyNotesSetup.exe](https://github.com/olry/willy-notes/releases/latest/download/WillyNotesSetup.exe).
+2. Windows may say that it protected your PC, because I did not pay for a certificate. Click "More info", then "Run anyway".
+3. Choose the models you want. If you are not sure, keep Cohere.
+
+<p align="center"><img src="docs/screens/installer.png" width="596" alt="The installer page with the three models, Cohere is ticked"></p>
+
+You need Windows 10 or 11. The installer downloads about 2.8 GB with Cohere, 1.2 GB with Parakeet or 2.3 GB with Whisper. To add a model later, run it again.
+
 ## How it works
 
 1. Press Ctrl+Alt+R to start recording. Press it again to stop.
@@ -24,7 +34,7 @@ The window has the few settings you need.
 
 <p align="center"><img src="docs/screens/simple.png" width="582" alt="The Willy Notes window with the microphone, the main language, the shortcut and three buttons"></p>
 
-The other settings are behind the Advanced settings button.
+The other settings are behind the Advanced settings button. The list of models shows the ones you installed.
 
 <p align="center"><img src="docs/screens/advanced.png" width="582" alt="The same window with the computer sound, the meeting type, the names, the save folder and the model"></p>
 
@@ -75,7 +85,7 @@ The app is written in Rust.
 
     cargo build --release
 
-You also need the speech models, which are too big for GitHub. The [guide](docs/guide.md) says where to download them and how the code works.
+To run it from the code, you also need the speech models, which are too big for GitHub. The [guide](docs/guide.md) says where to download them and how the code works.
 
 ## Before you record
 

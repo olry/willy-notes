@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::hud::Hud;
-use crate::settings::{has_nvidia_card, Settings};
+use crate::settings::Settings;
 use crate::{devices, dialog, meetings, server_key, transcribe, words};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -23,13 +23,17 @@ const GAP: i32 = 8;
 const FIRST_ROW: i32 = 16;
 const ROW_HEIGHT: i32 = 28;
 const FIRST_ADVANCED_ROW: i32 = 4;
-const MODELS: [(&str, &str, &str); 4] = [
+const FIRST_SERVER_ROW: i32 = 12;
+
+/// The name on the page, the name in settings.toml and an explanation.
+type Model = (&'static str, &'static str, &'static str);
+
+const MODELS: [Model; 4] = [
     ("Cohere", "cohere", "The best choice for most people."),
     ("Parakeet", "parakeet", "The fastest without a good graphics card, but it makes more mistakes."),
     ("Whisper", "whisper", "Slower, but it can use the meeting type and the names above."),
     ("My own server", "server", "A model that runs on another computer or online."),
 ];
-const WHISPER: usize = 2;
 const MEETING_TYPE_HINT: &str = "Helps the app spell the words used in this type of call.";
 const NAMES_HINT: &str = "People, projects or places you talk about, separated by commas.";
 const NOT_USED_HINT: &str = "Only Whisper or your own server can use this.";
@@ -101,16 +105,15 @@ struct Page {
     meeting_type_hint: gui::Label,
     names_hint: gui::Label,
     model_hint: gui::Label,
-    no_card_hint: Option<gui::Label>,
     reminder: gui::Label,
     advanced: gui::Button,
     is_advanced: Rc<Cell<bool>>,
-    first_server_row: i32,
     server_address: gui::Edit,
     server_hint: gui::Label,
     server_model: gui::Edit,
     server_key: gui::Edit,
     saved_key: Rc<RefCell<String>>,
+    installed: Vec<Model>,
     model: gui::RadioGroup,
     folder: gui::Edit,
     browse: gui::Button,
@@ -138,7 +141,6 @@ impl Page {
      * Places every control.
      */
     fn new(settings: Settings) -> AnyResult<Self> {
-        let first_server_row = if has_nvidia_card() { 12 } else { 13 };
         let window = gui::WindowMain::new(gui::WindowMainOpts {
             title: "Willy Notes",
             class_icon: gui::Icon::Id(ICON),
@@ -152,7 +154,8 @@ impl Page {
         let folder_width = FIELD_WIDTH - GAP - BROWSE_WIDTH;
         add_label(&window, 2, "Shortcut");
         add_text(&window, 2, FIELD_LEFT, "Ctrl+Alt+R");
-        let no_card = "Whisper needs an Nvidia card, and this PC doesn't have one :(";
+        let installed: Vec<Model> =
+            MODELS.into_iter().filter(|model| transcribe::is_installed(model.1, &settings)).collect();
         Ok(Self {
             microphone: Choice::new(&window, 0, "Microphone"),
             language: Choice::new(&window, 1, "Main language"),
@@ -171,16 +174,15 @@ impl Page {
             names_hint: add_hint(&window, 8, NAMES_HINT),
             folder: add_text_box(&window, 9, "Save to", folder_width, folder),
             browse: add_button(&window, 9, FIELD_LEFT + folder_width + GAP, BROWSE_WIDTH, "Browse..."),
-            model: add_models(&window, 10, &settings.transcriber),
+            model: add_models(&window, 10, &installed, &settings.transcriber),
             model_hint: add_hint(&window, 11, ""),
-            no_card_hint: (!has_nvidia_card()).then(|| add_hint(&window, 12, no_card)),
-            server_address: add_text_box(&window, first_server_row, "Address", FIELD_WIDTH, &settings.server_address),
-            server_hint: add_hint(&window, first_server_row + 1, ""),
-            server_model: add_text_box(&window, first_server_row + 2, "Model name", FIELD_WIDTH, &settings.server_model),
-            server_key: add_password_box(&window, first_server_row + 3, "Key", &key),
+            server_address: add_text_box(&window, FIRST_SERVER_ROW, "Address", FIELD_WIDTH, &settings.server_address),
+            server_hint: add_hint(&window, FIRST_SERVER_ROW + 1, ""),
+            server_model: add_text_box(&window, FIRST_SERVER_ROW + 2, "Model name", FIELD_WIDTH, &settings.server_model),
+            server_key: add_password_box(&window, FIRST_SERVER_ROW + 3, "Key", &key),
             saved_key: Rc::new(RefCell::new(key)),
             is_advanced: Rc::default(),
-            first_server_row,
+            installed,
             hud: Hud::new(&window),
             app: Rc::new(RefCell::new(App::new(settings))),
             default_folder,
@@ -258,11 +260,7 @@ impl Page {
             let text = winsafe::WString::from_str(example);
             unsafe { field.hwnd().SendMessage(msg::EmSetCueBanner { show_even_with_focus: false, text }) }?;
         }
-        if let Some(whisper) = self.model.iter().nth(WHISPER) {
-            whisper.hwnd().EnableWindow(has_nvidia_card());
-        }
-        let hints = [&self.meeting_type_hint, &self.names_hint, &self.model_hint, &self.server_hint];
-        for label in hints.into_iter().chain(&self.no_card_hint) {
+        for label in [&self.meeting_type_hint, &self.names_hint, &self.model_hint, &self.server_hint] {
             make_italic(label)?;
         }
         self.show_advanced()?;
@@ -337,7 +335,7 @@ impl Page {
             language: self.language.value(),
             meeting_type: self.meeting_type.value(),
             names: self.names.text().unwrap_or_default(),
-            transcriber: self.chosen_model().into(),
+            transcriber: self.chosen_model().1.into(),
             server_address: self.server_address.text().unwrap_or_default(),
             server_model: self.server_model.text().unwrap_or_default(),
             save_to: if folder == self.default_folder { String::new() } else { folder },
@@ -347,10 +345,10 @@ impl Page {
     }
 
     /**
-     * The settings.toml name of the selected model.
+     * The selected model.
      */
-    fn chosen_model(&self) -> &'static str {
-        MODELS[self.model.selected_index().unwrap_or(0)].1
+    fn chosen_model(&self) -> Model {
+        self.installed[self.model.selected_index().unwrap_or(0)]
     }
 
     /**
@@ -363,10 +361,11 @@ impl Page {
     fn show_advanced(&self) -> AnyResult<()> {
         let is_advanced = self.is_advanced.get();
         let window = self.window.hwnd();
-        let rows = match (is_advanced, self.chosen_model()) {
+        let (_, model, model_hint) = self.chosen_model();
+        let rows = match (is_advanced, model) {
             (false, _) => FIRST_ADVANCED_ROW,
-            (true, "server") => self.first_server_row + 4,
-            (true, _) => self.first_server_row,
+            (true, "server") => FIRST_SERVER_ROW + 4,
+            (true, _) => FIRST_SERVER_ROW,
         };
         let first_hidden = gui::dpi_y(row_top(rows) - 2);
         window.EnumChildWindows(|control| {
@@ -380,12 +379,12 @@ impl Page {
         let size = SIZE::with(outside.right - outside.left, gui::dpi_y(page_height(rows)) + borders);
         window.SetWindowPos(HwndPlace::None, POINT::default(), size, co::SWP::NOMOVE | co::SWP::NOZORDER | co::SWP::NOACTIVATE)?;
         self.advanced.hwnd().SetWindowText(if is_advanced { HIDE_ADVANCED } else { SHOW_ADVANCED })?;
-        let uses_words = transcribe::uses_words(self.chosen_model());
+        let uses_words = transcribe::uses_words(model);
         self.meeting_type.dropdown.hwnd().EnableWindow(uses_words);
         self.names.hwnd().EnableWindow(uses_words);
         self.meeting_type_hint.hwnd().SetWindowText(if uses_words { MEETING_TYPE_HINT } else { NOT_USED_HINT })?;
         self.names_hint.hwnd().SetWindowText(if uses_words { NAMES_HINT } else { NOT_USED_HINT })?;
-        self.model_hint.hwnd().SetWindowText(MODELS[self.model.selected_index().unwrap_or(0)].2)?;
+        self.model_hint.hwnd().SetWindowText(model_hint)?;
         let meeting_type = self.meeting_type.value();
         let is_worth_saying = !is_advanced && uses_words && meeting_type != words::GENERAL;
         let reminder = if is_worth_saying { format!("Meeting type: {meeting_type}") } else { String::new() };
@@ -497,16 +496,16 @@ fn add_text(page: &gui::WindowMain, row: i32, left: i32, text: &str) -> gui::Lab
 }
 
 /**
- * Places one round button per model, side by side.
+ * Places one round button per installed model, side by side.
  */
-fn add_models(page: &gui::WindowMain, row: i32, selected: &str) -> gui::RadioGroup {
+fn add_models(page: &gui::WindowMain, row: i32, models: &[Model], selected: &str) -> gui::RadioGroup {
     add_label(page, row, "Model");
-    let buttons = [0, 1, 2, 3].map(|index| gui::RadioButtonOpts {
-        text: MODELS[index].0,
-        position: gui::dpi(FIELD_LEFT + index as i32 * 90, row_top(row) + 3),
-        selected: MODELS[index].1 == selected,
+    let buttons: Vec<_> = (0..).zip(models).map(|(column, (text, name, _))| gui::RadioButtonOpts {
+        text,
+        position: gui::dpi(FIELD_LEFT + column * 90, row_top(row) + 3),
+        selected: *name == selected,
         ..Default::default()
-    });
+    }).collect();
     gui::RadioGroup::new(page, &buttons)
 }
 

@@ -1,5 +1,6 @@
 //! Reads and writes settings.toml and finds the app's folders.
 
+use crate::transcribe;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::os::windows::process::CommandExt;
@@ -34,8 +35,8 @@ pub struct Settings {
 
 impl Settings {
     /**
-     * Loads settings.toml from the app folder. Without an Nvidia card, Cohere
-     * takes the place of Whisper.
+     * Loads settings.toml from the app folder. When the chosen model is not
+     * installed, the first installed one takes its place.
      */
     pub fn load() -> Result<Self> {
         let home = find_home()?;
@@ -43,8 +44,9 @@ impl Settings {
         let mut settings: Settings =
             toml::from_str(&text).context("settings.toml has a mistake in it")?;
         settings.home = home;
-        if settings.transcriber == "whisper" && !has_nvidia_card() {
-            settings.transcriber = "cohere".into();
+        if !transcribe::is_installed(&settings.transcriber, &settings) {
+            let mut models = ["cohere", "parakeet", "whisper", "server"].into_iter();
+            settings.transcriber = models.find(|name| transcribe::is_installed(name, &settings)).unwrap_or_default().into();
         }
         Ok(settings)
     }
