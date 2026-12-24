@@ -93,6 +93,6 @@ Please respect the privacy laws where you live. Tell everyone that you are recor
 
 ## License
 
-Copyright 2026 Ramy Ouabel. You can use, change and share this app for free, but you cannot make money with it. See the [PolyForm Noncommercial License](LICENSE.md).
+Copyright 2026 Ramy Ouabel. This app is open source under the [GNU GPL v3](LICENSE). You can use, change and share it. If you share your own version, you must share its code under the same license.
 
 The speech models, the libraries and the company logos have their own licenses.

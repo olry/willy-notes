@@ -50,7 +50,7 @@ def main():
     shutil.rmtree(FILES, ignore_errors=True)
     FILES.mkdir(parents=True)
     copy_libraries()
-    shutil.copy(HOME / "LICENSE.md", FILES)
+    shutil.copy(HOME / "LICENSE", FILES / "LICENSE.txt")
     command = ["cargo", "metadata", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc"]
     packages = json.loads(subprocess.run(command, cwd=HOME, check=True, capture_output=True).stdout)["packages"]
     app = next(package for package in packages if package["name"] == "willy-notes")
